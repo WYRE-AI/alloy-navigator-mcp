@@ -8,6 +8,8 @@ Per-version release notes for tagged releases are published on the [GitHub Relea
 
 ### Fixed
 
+- Apply the early `/mcp` request body size check only to POST so unsupported methods still return `405 Method Not Allowed` after authentication.
+
 - **The HTTP transport no longer exits on a malformed request (WYREAI-741).** The request
   target was parsed against the client-supplied `Host` header, and a value that does not parse
   (or a target such as `//`) threw inside the request listener before authentication. The

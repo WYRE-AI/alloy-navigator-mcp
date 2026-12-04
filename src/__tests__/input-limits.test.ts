@@ -63,13 +63,13 @@ function s2s(): string {
   return `${message},v1=${createHmac('sha256', S2S_SECRET).update(message).digest('hex')}`;
 }
 
-function post(port: number, headers: Record<string, string>, body: string) {
+function sendRequest(port: number, headers: Record<string, string>, body: string, method = 'POST') {
   return new Promise<{ status: number; body: string }>((resolve, reject) => {
     const req = httpRequest(
       {
         hostname: '127.0.0.1',
         port,
-        method: 'POST',
+        method,
         path: '/mcp',
         headers: {
           'content-type': 'application/json',
@@ -122,7 +122,7 @@ describe('HTTP request limits', () => {
 
   it('returns 413 with a JSON-RPC error for an oversized body with valid S2S', async () => {
     const port = await listen();
-    const res = await post(port, { 'x-gateway-s2s': s2s() }, OVERSIZED);
+    const res = await sendRequest(port, { 'x-gateway-s2s': s2s() }, OVERSIZED);
     expect(res.status).toBe(413);
     expect(JSON.parse(res.body)).toEqual({
       jsonrpc: '2.0',
@@ -133,10 +133,24 @@ describe('HTTP request limits', () => {
 
   it('still returns 401 for oversized bodies with missing or invalid S2S', async () => {
     const port = await listen();
-    const missing = await post(port, {}, OVERSIZED);
-    const invalid = await post(port, { 'x-gateway-s2s': 't=1,v1=deadbeef' }, OVERSIZED);
+    const missing = await sendRequest(port, {}, OVERSIZED);
+    const invalid = await sendRequest(port, { 'x-gateway-s2s': 't=1,v1=deadbeef' }, OVERSIZED);
     expect(missing.status).toBe(401);
     expect(invalid.status).toBe(401);
+  });
+
+  it.each(['env', 'gateway'])('returns 405 for an oversized PUT in %s mode', async (mode) => {
+    process.env.AUTH_MODE = mode;
+    const port = await listen();
+    const headers: Record<string, string> = { 'x-gateway-s2s': s2s() };
+    if (mode === 'gateway') {
+      headers['x-alloy-base-url'] = 'https://gateway.example.invalid';
+      headers['x-alloy-client-id'] = 'fixture';
+      headers['x-alloy-client-secret'] = 'fixture';
+    }
+
+    const res = await sendRequest(port, headers, OVERSIZED, 'PUT');
+    expect(res.status).toBe(405);
   });
 
   it('returns 413 for a chunked oversized body with valid S2S', async () => {
@@ -170,14 +184,14 @@ describe('HTTP request limits', () => {
   it('gateway mode: oversized body with valid S2S but missing credentials returns 401', async () => {
     process.env.AUTH_MODE = 'gateway';
     const port = await listen();
-    const res = await post(port, { 'x-gateway-s2s': s2s() }, OVERSIZED);
+    const res = await sendRequest(port, { 'x-gateway-s2s': s2s() }, OVERSIZED);
     expect(res.status).toBe(401);
     expect(res.body).toContain('X-Alloy-Base-Url');
   });
 
   it('serves a normal initialize and tools/list', async () => {
     const port = await listen();
-    const init = await post(
+    const init = await sendRequest(
       port,
       { 'x-gateway-s2s': s2s() },
       JSON.stringify({
@@ -188,7 +202,7 @@ describe('HTTP request limits', () => {
       }),
     );
     expect(init.status).toBe(200);
-    const list = await post(
+    const list = await sendRequest(
       port,
       { 'x-gateway-s2s': s2s() },
       JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
@@ -201,7 +215,7 @@ describe('HTTP request limits', () => {
     const dispatch = vi.spyOn(tools, 'dispatchToolCall');
     const port = await listen();
     const args = { filter: { ids: new Array(MAX_TOOL_INPUT_ELEMENTS).fill(1) } };
-    const res = await post(
+    const res = await sendRequest(
       port,
       { 'x-gateway-s2s': s2s() },
       JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'alloy_list_objects', arguments: args } }),

@@ -163,9 +163,10 @@ export async function startHttpServer(): Promise<Server> {
       return;
     }
 
-    // Body cap runs after S2S and (in gateway mode) the credential header
+    // The POST body cap runs after S2S and (in gateway mode) the credential header
     // check, so unauthenticated callers always get 401 before 413.
     const rejectOversizedBody = (): boolean => {
+      if (req.method !== 'POST') return false;
       const contentLength = Number(headerValue(req.headers['content-length']));
       if (!Number.isFinite(contentLength) || contentLength <= MAX_REQUEST_BODY_BYTES) return false;
       res.writeHead(413, { 'Content-Type': 'application/json' });
